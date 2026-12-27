@@ -51,7 +51,19 @@ jobs:
           echo "Download"
           LINK="${{ github.event.inputs.filelink }}"
           if [[ "$LINK" == *"drive.google.com"* ]]; then
-            gdown --fuzzy "$LINK"
+            if [[ "$LINK" =~ /d/([A-Za-z0-9_-]+) ]]; then
+              ID="${BASH_REMATCH[1]}"
+            elif [[ "$LINK" =~ id=([A-Za-z0-9_-]+) ]]; then
+              ID="${BASH_REMATCH[1]}"
+            else
+              ID=""
+            fi
+            if [[ -z "$ID" ]]; then
+              echo "Cannot extract Google Drive file ID from link"
+              exit 1
+            fi
+            echo "ID: $ID"
+            gdown "https://drive.google.com/uc?id=${ID}"
           else
             if [[ ! -z "${{ github.event.inputs.filename }}" ]]; then
               FILENAME="${{ github.event.inputs.filename }}"
@@ -71,6 +83,7 @@ jobs:
           NAME=$(basename "$FILENAME" .zip)
           echo "filename=$FILENAME" >> $GITHUB_OUTPUT
           echo "name=$NAME" >> $GITHUB_OUTPUT
+
 
       - name: Payload Extracting
         run: |
