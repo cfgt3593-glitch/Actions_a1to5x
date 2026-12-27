@@ -62,21 +62,14 @@ jobs:
           pip3 install gdown
 
       - id: var
+              - id: var
         name: Download
         run: |
           set -e
           echo "Download"
           LINK="${{ github.event.inputs.filelink }}"
           if [[ "$LINK" == *"drive.google.com"* ]]; then
-            if [[ "$LINK" == *"/file/d/"* ]]; then
-              DOWNLOAD_LINK=$(echo "$LINK" | cut -d / -f 6)
-              echo "DOWNLOAD_LINK: $DOWNLOAD_LINK"
-              gdown "https://drive.google.com/uc?id=${DOWNLOAD_LINK}"
-            elif [[ "$LINK" == *"id="* ]]; then
-              DOWNLOAD_LINK1=$(echo "$LINK" | cut -d = -f 2 | cut -d '&' -f 1)
-              echo "DOWNLOAD_LINK1: $DOWNLOAD_LINK1"
-              gdown "https://drive.google.com/uc?id=${DOWNLOAD_LINK1}"
-            fi
+            gdown --fuzzy "$LINK"
           else
             if [[ ! -z "${{ github.event.inputs.filename }}" ]]; then
               FILENAME="${{ github.event.inputs.filename }}"
