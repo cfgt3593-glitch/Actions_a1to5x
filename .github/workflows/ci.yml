@@ -1,0 +1,241 @@
+name: a1to5x
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Download mode(aria2c,curl,axel,wget)'
+        required: true
+        default: 'aria2c'
+      output:
+        description: 'Output(wget=O)'
+        required: true
+        default: 'o'
+      filename:
+        description: 'ROM NAME(Optional)'
+        required: false
+      filelink:
+        description: 'ROM LINK(Support gdrive link)'
+        required: true
+      fstab:
+        description: 'Fstab Patching Mode(Default)'
+        required: true
+        default: 'dd'
+      flags:
+        description: 'Flags(Default)'
+        required: true
+        default: 'true'
+
+permissions:
+  contents: write
+
+jobs:
+  a1to5x:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Initialization environment
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y git wget curl aria2 python3 python3-pip python3-setuptools unzip axel cpio file
+          pip3 install protobuf
+          pip3 install gdown
+
+      - id: var
+        name: Download
+        run: |
+          set -e
+          echo "Download"
+          LINK="${{ github.event.inputs.filelink }}"
+          if [[ "$LINK" == *"drive.google.com"* ]]; then
+            gdown --fuzzy "$LINK"
+          else
+            if [[ ! -z "${{ github.event.inputs.filename }}" ]]; then
+              FILENAME="${{ github.event.inputs.filename }}"
+              ${{ github.event.inputs.mode }} "$LINK" -${{ github.event.inputs.output }} "$FILENAME"
+            else
+              ${{ github.event.inputs.mode }} "$LINK"
+            fi
+          fi
+          ls -lh
+          FILENAME="$(find . -size +100M -exec ls -lS {} \+ | head -1 | awk '{print $9}')"
+          if [[ -z "$FILENAME" ]]; then
+            echo "The file was not downloaded successfully"
+            exit 1
+          fi
+          echo "FILENAME: $FILENAME"
+          FILENAME=$(basename "$FILENAME")
+          NAME=$(basename "$FILENAME" .zip)
+          echo "filename=$FILENAME" >> $GITHUB_OUTPUT
+          echo "name=$NAME" >> $GITHUB_OUTPUT
+
+      - name: Payload Extracting
+        run: |
+          echo "Payload Extracting"
+          unzip "${{ steps.var.outputs.filename }}" payload.bin
+          rm -rf "${{ steps.var.outputs.filename }}"
+          python3 update-payload-extractor/extract.py payload.bin --output_dir output/
+          rm -rf payload.bin
+          ls -lh
+
+      - name: Fstab Patching
+        run: |
+          echo "system"
+          ls -al output/system.img
+          sudo mkdir system
+          sudo mount output/system.img system
+          sudo du -sb system
+          cat system/system/vendor/etc/fstab.qcom
+          sudo cp -f system/system/vendor/etc/fstab.qcom fstab.qcom
+          fstab="system/system/vendor/etc/fstab.qcom"
+          if [[ "${{ github.event.inputs.fstab }}" == "i" ]]; then
+              sudo sed -i 's/,slotselect//g' $fstab
+              sudo sed -i 's/,verify//g' $fstab
+              sudo sed -i 's/,avb//g' $fstab
+              sudo sed -i 's/forceencrypt/encryptable/g' $fstab
+              sudo sed -i 's/fileencryption=ice/encryptable=footer/g' $fstab
+              if [[ "${{ github.event.inputs.flags }}" == "true" ]]; then
+                  sudo sed -i '/mnt_point/{n;/system/d;}' $fstab
+                  sudo sed -i '/mnt_point/a\/dev/block/bootdevice/by-name/system /system ext4 ro wait,recoveryonly' $fstab
+                  sudo sed -i '/mnt_point/G' $fstab
+                  sudo sed -i '/mnt_point/a\/dev/block/bootdevice/by-name/recovery /recovery emmc defaults defaults' $fstab
+                  sudo sed -i '/mnt_point/a\/dev/block/bootdevice/by-name/boot /boot emmc defaults defaults' $fstab
+                  sudo sed -i '/persist/i\/dev/block/bootdevice/by-name/cache /cache f2fs nosuid,nodev,noatime,inline_xattr,flush_merge,data_flush wait,formattable,check' $fstab
+                  sudo sed -i '/cache/a\/dev/block/bootdevice/by-name/cache /cache ext4 nosuid,nodev,noatime wait,formattable,check' $fstab
+                  sudo sed -i '/modem/d' $fstab
+                  sudo sed -i '/misc/i\/dev/block/bootdevice/by-name/modem /vendor/firmware_mnt vfat ro,context=u:object_r:firmware_file:s0,shortname=lower,uid=1000,gid=1000,dmask=227,fmask=337 wait' $fstab
+              fi
+          elif [[ "${{ github.event.inputs.fstab }}" == "dd" ]]; then
+              sudo chmod 777 $fstab
+              num_bytes=$(sudo sed 's/,slotselect//g' $fstab | wc -c)
+              sudo sed 's/,slotselect//g' $fstab 1<> $fstab
+              sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+              num_bytes=$(sudo sed 's/,verify//g' $fstab | wc -c)
+              sudo sed 's/,verify//g' $fstab 1<> $fstab
+              sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+              num_bytes=$(sudo sed 's/,avb//g' $fstab | wc -c)
+              sudo sed 's/,avb//g' $fstab 1<> $fstab
+              sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+              num_bytes=$(sudo sed 's/forceencrypt/encryptable/g' $fstab | wc -c)
+              sudo sed 's/forceencrypt/encryptable/g' $fstab 1<> $fstab
+              sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+              num_bytes=$(sudo sed 's/fileencryption=ice/encryptable=footer/g' $fstab | wc -c)
+              sudo sed 's/fileencryption=ice/encryptable=footer/g' $fstab 1<> $fstab
+              sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+              if [[ "${{ github.event.inputs.flags }}" == "true" ]]; then
+                  num_bytes=$(sudo sed '/mnt_point/{n;/system/d;}' $fstab | wc -c)
+                  sudo sed '/mnt_point/{n;/system/d;}' $fstab 1<> $fstab
+                  sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+                  num_bytes=$(sudo sed '/mnt_point/a\/dev/block/bootdevice/by-name/system /system ext4 ro wait,recoveryonly' $fstab | wc -c)
+                  sudo sed '/mnt_point/a\/dev/block/bootdevice/by-name/system /system ext4 ro wait,recoveryonly' $fstab 1<> $fstab
+                  sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+                  num_bytes=$(sudo sed '/mnt_point/G' $fstab | wc -c)
+                  sudo sed '/mnt_point/G' $fstab 1<> $fstab
+                  sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+                  num_bytes=$(sudo sed '/mnt_point/a\/dev/block/bootdevice/by-name/recovery /recovery emmc defaults defaults' $fstab | wc -c)
+                  sudo sed '/mnt_point/a\/dev/block/bootdevice/by-name/recovery /recovery emmc defaults defaults' $fstab 1<> $fstab
+                  sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+                  num_bytes=$(sudo sed '/mnt_point/a\/dev/block/bootdevice/by-name/boot /boot emmc defaults defaults' $fstab | wc -c)
+                  sudo sed '/mnt_point/a\/dev/block/bootdevice/by-name/boot /boot emmc defaults defaults' $fstab 1<> $fstab
+                  sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+                  num_bytes=$(sudo sed '/persist/i\/dev/block/bootdevice/by-name/cache /cache f2fs nosuid,nodev,noatime,inline_xattr,flush_merge,data_flush wait,formattable,check' $fstab | wc -c)
+                  sudo sed '/persist/i\/dev/block/bootdevice/by-name/cache /cache f2fs nosuid,nodev,noatime,inline_xattr,flush_merge,data_flush wait,formattable,check' $fstab 1<> $fstab
+                  sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+                  num_bytes=$(sudo sed '/cache/a\/dev/block/bootdevice/by-name/cache /cache ext4 nosuid,nodev,noatime wait,formattable,check' $fstab | wc -c)
+                  sudo sed '/cache/a\/dev/block/bootdevice/by-name/cache /cache ext4 nosuid,nodev,noatime wait,formattable,check' $fstab 1<> $fstab
+                  sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+                  num_bytes=$(sudo sed '/modem/d' $fstab | wc -c)
+                  sudo sed '/modem/d' $fstab 1<> $fstab
+                  sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+                  num_bytes=$(sudo sed '/dsp/a\/dev/block/bootdevice/by-name/modem /vendor/firmware_mnt vfat ro,context=u:object_r:firmware_file:s0,shortname=lower,uid=1000,gid=1000,dmask=227,fmask=337 wait' $fstab | wc -c)
+                  sudo sed '/dsp/a\/dev/block/bootdevice/by-name/modem /vendor/firmware_mnt vfat ro,context=u:object_r:firmware_file:s0,shortname=lower,uid=1000,gid=1000,dmask=227,fmask=337 wait' $fstab 1<> $fstab
+                  sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+                  num_bytes=$(sudo sed '$d' $fstab | wc -c)
+                  sudo sed '$d' $fstab 1<> $fstab
+                  sudo dd if=/dev/null of=$fstab bs="$num_bytes" seek=1
+              fi
+              sudo chmod 644 $fstab
+          fi
+          sudo cp system/system/vendor/etc/fstab.qcom output/fstab.qcom
+          sudo umount system
+          sudo rm -rf system
+          ls -al output/system.img
+
+      - name: Patching boot
+        run: |
+          echo "Patching boot"
+          mv output/boot.img mkbootimg/
+          cd mkbootimg
+          ./mkboot boot.img boot
+          rm boot.img
+          cd boot
+          cp -f img_info ../img_info
+          sed -i 's/veritykeyid=id:\w*//g' img_info
+          mv kernel image.gz-dtb
+          ../split-appended-dtb image.gz-dtb
+          rm image.gz-dtb
+          for i in `find *.dtb`; do
+            if [[ ! -z "$(../../fdtget $i /firmware/android/fstab -p 2>/dev/null || true)" ]]; then
+                ../../fdtput $i -r /firmware/android/vbmeta
+                if [[ ! -z "$(../../fdtget $i /firmware/android/fstab/system -p 2>/dev/null || true)" ]]; then
+                    ../../fdtput $i /firmware/android/fstab/system status -d
+                    ../../fdtput $i /firmware/android/fstab/system fsmgr_flags -d
+                else
+                    ../../fdtput $i -cp /firmware/android/fstab/system
+                fi
+                ../../fdtput $i /firmware/android/fstab/system status ok -ts
+                ../../fdtput $i /firmware/android/fstab/system fsmgr_flags wait -ts
+                ../../fdtput $i /firmware/android/fstab/system mnt_flags ro,barrier=1,discard -ts
+                ../../fdtput $i /firmware/android/fstab/system type ext4 -ts
+                ../../fdtput $i /firmware/android/fstab/system dev /dev/block/platform/soc/7824900.sdhci/by-name/system -ts
+                ../../fdtput $i /firmware/android/fstab/system compatible android,system -ts
+                ../../fdtput $i /firmware/android/fstab/vendor fsmgr_flags wait -ts
+                ../../fdtput $i /firmware/android/fstab/vendor status disable -ts
+                dtb=${i##* }
+                dts=${dtb%.*}.dts
+                ../../dtc -q -I dtb -O dts -o $dts $dtb
+                line="$(grep -n "firmware {" $dts)"
+                linea="$(echo $line | cut -d ":" -f 1)"
+                line="$(grep -n "reserved-memory" $dts)"
+                lineb="$(echo $line | cut -d ":" -f 1)"
+                lineb="`expr $lineb - 1`""p"
+                sed -n "$linea,$lineb" $dts
+                mv $dts ../../output/$dts
+            fi
+          done
+          cat kernel *.dtb > image.gz-dtb
+          rm -f *.dtb
+          rm -f kernel
+          mv image.gz-dtb kernel
+          cd ..
+          ./mkboot boot boot.img
+          cd ..
+          mv mkbootimg/boot.img tmp/boot.img
+          cd tmp
+          ../magiskboot unpack -h boot.img
+          cp -f ../cpio/ramdisk-sar.cpio ramdisk.cpio
+          ../magiskboot repack boot.img
+          rm -rf boot.img
+          mv new-boot.img ../output/boot.img
+          cd ..
+
+      - name: Packing
+        run: |
+          mv output/boot.img template/boot.img
+          mv output/system.img template/system.img
+          cd template
+          ls -al
+          zip -q -r -9 "${{ steps.var.outputs.filename }}" *
+          cd ..
+          mv "template/${{ steps.var.outputs.filename }}" ./
+          ls -lh
+
+      - name: Upload ROM to Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: output
+          path: ${{ steps.var.outputs.filename }}
+          retention-days: 7
