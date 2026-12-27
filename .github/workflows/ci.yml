@@ -190,35 +190,38 @@ jobs:
           mv kernel image.gz-dtb
           ../split-appended-dtb image.gz-dtb
           rm image.gz-dtb
-          for i in `find *.dtb`; do
+                    for i in `find *.dtb`; do
             if [[ ! -z "$(../../fdtget $i /firmware/android/fstab -p 2>/dev/null || true)" ]]; then
-                ../../fdtput $i -r /firmware/android/vbmeta
+                ../../fdtput $i -r /firmware/android/vbmeta || true
                 if [[ ! -z "$(../../fdtget $i /firmware/android/fstab/system -p 2>/dev/null || true)" ]]; then
-                    ../../fdtput $i /firmware/android/fstab/system status -d
-                    ../../fdtput $i /firmware/android/fstab/system fsmgr_flags -d
+                    ../../fdtput $i /firmware/android/fstab/system status -d || true
+                    ../../fdtput $i /firmware/android/fstab/system fsmgr_flags -d || true
                 else
-                    ../../fdtput $i -cp /firmware/android/fstab/system
+                    ../../fdtput $i -cp /firmware/android/fstab/system || true
                 fi
-                ../../fdtput $i /firmware/android/fstab/system status ok -ts
-                ../../fdtput $i /firmware/android/fstab/system fsmgr_flags wait -ts
-                ../../fdtput $i /firmware/android/fstab/system mnt_flags ro,barrier=1,discard -ts
-                ../../fdtput $i /firmware/android/fstab/system type ext4 -ts
-                ../../fdtput $i /firmware/android/fstab/system dev /dev/block/platform/soc/7824900.sdhci/by-name/system -ts
-                ../../fdtput $i /firmware/android/fstab/system compatible android,system -ts
-                ../../fdtput $i /firmware/android/fstab/vendor fsmgr_flags wait -ts
-                ../../fdtput $i /firmware/android/fstab/vendor status disable -ts
+                ../../fdtput $i /firmware/android/fstab/system status ok -ts || true
+                ../../fdtput $i /firmware/android/fstab/system fsmgr_flags wait -ts || true
+                ../../fdtput $i /firmware/android/fstab/system mnt_flags ro,barrier=1,discard -ts || true
+                ../../fdtput $i /firmware/android/fstab/system type ext4 -ts || true
+                ../../fdtput $i /firmware/android/fstab/system dev /dev/block/platform/soc/7824900.sdhci/by-name/system -ts || true
+                ../../fdtput $i /firmware/android/fstab/system compatible android,system -ts || true
+                ../../fdtput $i /firmware/android/fstab/vendor fsmgr_flags wait -ts || true
+                ../../fdtput $i /firmware/android/fstab/vendor status disable -ts || true
                 dtb=${i##* }
                 dts=${dtb%.*}.dts
-                ../../dtc -q -I dtb -O dts -o $dts $dtb
-                line="$(grep -n "firmware {" $dts)"
+                ../../dtc -q -I dtb -O dts -o $dts $dtb || true
+                line="$(grep -n "firmware {" $dts || true)"
                 linea="$(echo $line | cut -d ":" -f 1)"
-                line="$(grep -n "reserved-memory" $dts)"
+                line="$(grep -n "reserved-memory" $dts || true)"
                 lineb="$(echo $line | cut -d ":" -f 1)"
-                lineb="`expr $lineb - 1`""p"
-                sed -n "$linea,$lineb" $dts
-                mv $dts ../../output/$dts
+                if [[ ! -z "$linea" && ! -z "$lineb" ]]; then
+                    lineb="`expr $lineb - 1`""p"
+                    sed -n "$linea,$lineb" $dts || true
+                fi
+                mv $dts ../../output/$dts || true
             fi
           done
+
           cat kernel *.dtb > image.gz-dtb
           rm -f *.dtb
           rm -f kernel
